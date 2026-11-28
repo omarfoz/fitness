@@ -210,24 +210,28 @@
    * back and front, light sweeping across), then rests facing you. Story size
    * (540 x 960), same layout as before. Frames after the first store only the
    * pixels that changed, so the file stays small. */
-  async function shareBadge() {
+  // format: 'gif' (the coin spins) or 'png' (a sharp still, 1080 x 1920)
+  async function shareBadge(format = 'gif') {
     const b = window.FitnessBadges.BADGES.find((x) => x.id === $('badgeDialog').dataset.badge);
     if (!b) return;
     const btn = $('badgeShare'), label = btn?.textContent;
-    if (btn) { btn.disabled = true; btn.textContent = 'Making GIF…'; }
+    if (btn) { btn.disabled = true; btn.textContent = format === 'png' ? 'Making image…' : 'Making GIF…'; }
+    $('badgeShareChoice') && ($('badgeShareChoice').hidden = true);
     try {
       const earned = window.FitnessBadges.evaluate(ctx().entries).find((x) => x.id === b.id) || b;
-      const { GIFEncoder, quantize, applyPalette } = await import('/vendor/gifenc-1.0.3.esm.js');
       const W = 540, H = 960, SIZE = 360, FRAMES = 30;
+      const SC = format === 'png' ? 2 : 1;               // PNG: 1080 x 1920, exactly story size
       const tier = window.FitnessBadges.TIERS[b.tier];
       const load = (svg) => new Promise((res, rej) => {
         const i = new Image(); i.onload = () => res(i); i.onerror = rej;
         i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.includes('xmlns=') ? svg : svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'));
       });
-      const front = await load(window.FitnessBadges.svg(earned, { size: 720, flat: true }));
-      const back = await load(window.FitnessBadge3D?.backSvg?.(earned, 720) || window.FitnessBadges.svg(earned, { size: 720, flat: true }));
-      const c = document.createElement('canvas'); c.width = W; c.height = H;
-      const g = c.getContext('2d', { willReadFrequently: true });
+      const art = SC > 1 ? 1440 : 720;
+      const front = await load(window.FitnessBadges.svg(earned, { size: art, flat: true }));
+      const back = await load(window.FitnessBadge3D?.backSvg?.(earned, art) || window.FitnessBadges.svg(earned, { size: art, flat: true }));
+      const c = document.createElement('canvas'); c.width = W * SC; c.height = H * SC;
+      const g = c.getContext('2d', { willReadFrequently: SC === 1 });
+      g.scale(SC, SC);
       const font = '-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif';
       const cx = W / 2, top = 190, ih = SIZE * 260 / 240;          // badge image box
       const dcx = cx, dcy = top + SIZE * 116 / 240, R = SIZE * 106 / 240, T = SIZE * 0.07;
@@ -266,13 +270,29 @@
           g.globalCompositeOperation = 'lighter'; g.fillStyle = gr; g.fillRect(-R, dcy - R, R * 2, R * 2);
         }
         g.restore();
-        return g.getImageData(0, 0, W, H).data;
       }
+      const send = async (blob, name) => {
+        const file = new File([blob], name, { type: blob.type });
+        if (navigator.share && navigator.canShare?.({ files: [file] })) {
+          try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') throw e; }
+          return;
+        }
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      };
+      if (format === 'png') {
+        frame(0, -1);
+        await send(await new Promise((r) => c.toBlob(r, 'image/png')), 'fitness-badge-' + b.id + '.png');
+        return;
+      }
+      const { GIFEncoder, quantize, applyPalette } = await import('/vendor/gifenc-1.0.3.esm.js');
       const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
       const frames = [];
       for (let i = 0; i < FRAMES; i++) {
         const p = i / FRAMES;
-        frames.push(frame(ease(p) * Math.PI * 2, p > 0.6 ? (p - 0.6) / 0.4 * 1.3 - 0.15 : -1));
+        frame(ease(p) * Math.PI * 2, p > 0.6 ? (p - 0.6) / 0.4 * 1.3 - 0.15 : -1);
+        frames.push(g.getImageData(0, 0, W, H).data);
         if (i % 8 === 7) await new Promise((r) => setTimeout(r));
       }
       const mid = frames[Math.round(FRAMES * 0.85)], sample = new Uint8Array(frames[0].length + mid.length);
@@ -293,15 +313,7 @@
         if (i % 8 === 7) await new Promise((r) => setTimeout(r));
       }
       gif.finish();
-      const blob = new Blob([gif.bytes()], { type: 'image/gif' });
-      const file = new File([blob], 'fitness-badge-' + b.id + '.gif', { type: 'image/gif' });
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') throw e; }
-        return;
-      }
-      const url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await send(new Blob([gif.bytes()], { type: 'image/gif' }), 'fitness-badge-' + b.id + '.gif');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = label; }
     }
@@ -329,7 +341,13 @@
     $('badgeDialog')?.addEventListener('close', () => { badge3d?.destroy?.(); badge3d = null; });
     $('badgeClose')?.addEventListener('click', () => $('badgeDialog').close());
     $('badgeKeep')?.addEventListener('click', () => $('badgeDialog').close());
-    $('badgeShare')?.addEventListener('click', () => shareBadge().catch(() => {}));
+    // Share asks which format: an animated GIF or a still PNG.
+    $('badgeShare')?.addEventListener('click', () => {
+      const ch = $('badgeShareChoice');
+      if (ch) ch.hidden = !ch.hidden; else shareBadge('gif').catch(() => {});
+    });
+    document.querySelectorAll('[data-share-fmt]').forEach((x) => x.addEventListener('click', () => shareBadge(x.dataset.shareFmt).catch(() => {})));
+    $('badgeDialog')?.addEventListener('close', () => { if ($('badgeShareChoice')) $('badgeShareChoice').hidden = true; });
     $('badgeWear')?.addEventListener('click', () => openWear($('badgeDialog').dataset.badge));
     $('wearOpenBtn')?.addEventListener('click', () => openWear());
   }

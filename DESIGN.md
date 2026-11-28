@@ -556,3 +556,5 @@ facing you (1.2 s), then spins one full turn (edge, back face with name and
 date, front again) with a light sweep at the end, looping. Same layout as the
 old PNG. Uses gifenc with the changed-pixels trick (~0.6 MB, < 1 s to build).
 `FitnessBadge3D.backSvg` is exported for it.
+- Share now asks for the format: GIF (moving, the coin spins, 540 x 960,
+  ~0.6 MB) or PNG (still, 1080 x 1920 story size, sharp, no shine).

@@ -569,3 +569,9 @@ streak flame. Header: date range; stats: streak days, distance and average
 steps of the streak. Days before the streak in the first row are dimmed.
 Runs longer than 16 weeks show the last 16 weeks; tall cards shrink to fit
 the story. A day with no streak says so and suggests "This month".
+- 15 Dec: third Share option, Video: the same spin as an MP4 (H.264 High,
+  1080 x 1920, 30 fps, 4 s: rest, one turn, light sweep, rest; ~1.7 MB) that
+  iPhone saves straight to Photos (GIFs need an extra app there). Encoded on
+  the phone with WebCodecs; `vendor/mp4-muxer-5.2.2.mjs` (MIT) packs the file
+  and loads only then. Browsers without WebCodecs fall back to recording the
+  canvas with MediaRecorder. The three choices are listed as rows.

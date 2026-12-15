@@ -206,21 +206,89 @@
   }
 
   /* ---------- share a badge ---------- */
+  /* The spinning badge as an MP4 video (H.264, 30 fps, ~4 s): rest, one full
+   * turn, a light sweep, rest. Encoded on the phone with WebCodecs and packed
+   * by mp4-muxer (self-hosted, loaded only here). Older browsers without
+   * WebCodecs record the canvas in real time with MediaRecorder instead. */
+  async function spinVideo(canvas, frame, progress) {
+    const FPS = 30, N = 120;
+    const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+    const at = (i) => {                                 // 0-0.8 s rest, 0.8-2.8 s spin, then shine, rest
+      const t = i / FPS;
+      if (t < 0.8) return [0, -1];
+      if (t < 2.8) return [ease((t - 0.8) / 2) * Math.PI * 2, -1];
+      if (t < 3.5) return [0, (t - 2.8) / 0.7 * 1.3 - 0.15];
+      return [0, -1];
+    };
+    if ('VideoEncoder' in window) {
+      const { Muxer, ArrayBufferTarget } = await import('/vendor/mp4-muxer-5.2.2.mjs');
+      const W = canvas.width, H = canvas.height;
+      let config = null;
+      for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.420028', 'avc1.640033']) {
+        const cfg = { codec, width: W, height: H, bitrate: 6_000_000, framerate: FPS };
+        try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) { config = cfg; break; } } catch (_) {}
+      }
+      if (config) {
+        const target = new ArrayBufferTarget();
+        const muxer = new Muxer({ target, video: { codec: 'avc', width: W, height: H, frameRate: FPS }, fastStart: 'in-memory' });
+        let failed = null;
+        const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { failed = e; } });
+        enc.configure(config);
+        for (let i = 0; i < N; i++) {
+          const [theta, shine] = at(i);
+          frame(theta, shine);
+          const vf = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+          enc.encode(vf, { keyFrame: i % FPS === 0 });
+          vf.close();
+          if (failed) throw failed;
+          while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
+          if (i % 12 === 11) { progress(Math.round((i + 1) / N * 100)); await new Promise((r) => setTimeout(r)); }
+        }
+        await enc.flush(); enc.close();
+        if (failed) throw failed;
+        muxer.finalize();
+        return new Blob([target.buffer], { type: 'video/mp4' });
+      }
+    }
+    // Fallback: record the canvas while drawing it in real time.
+    if (!canvas.captureStream || !window.MediaRecorder) throw new Error('This browser cannot make videos. Try GIF.');
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((x) => MediaRecorder.isTypeSupported?.(x)) || '';
+    const stream = canvas.captureStream(FPS), rec = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 6_000_000 } : {});
+    const parts = []; rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+    const done = new Promise((r) => { rec.onstop = r; });
+    rec.start();
+    const t0 = performance.now();
+    await new Promise((resolve) => {
+      const tick = () => {
+        const i = Math.min(N - 1, Math.floor((performance.now() - t0) / 1000 * FPS));
+        const [theta, shine] = at(i); frame(theta, shine);
+        if (i % 12 === 0) progress(Math.round(i / N * 100));
+        if (i >= N - 1) resolve(); else requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    rec.stop(); stream.getTracks().forEach((x) => x.stop());
+    await done;
+    return new Blob(parts, { type: (type || 'video/webm').split(';')[0] });
+  }
+
   /* Share a badge as an animated GIF: the coin spins one full turn (edge,
    * back and front, light sweeping across), then rests facing you. Story size
    * (540 x 960), same layout as before. Frames after the first store only the
    * pixels that changed, so the file stays small. */
-  // format: 'gif' (the coin spins) or 'png' (a sharp still, 1080 x 1920)
+  // format: 'gif' (the coin spins), 'mp4' (the same spin as a 1080 x 1920 video
+  // that saves straight to Photos) or 'png' (a sharp still, 1080 x 1920)
   async function shareBadge(format = 'gif') {
     const b = window.FitnessBadges.BADGES.find((x) => x.id === $('badgeDialog').dataset.badge);
     if (!b) return;
     const btn = $('badgeShare'), label = btn?.textContent;
-    if (btn) { btn.disabled = true; btn.textContent = format === 'png' ? 'Making image…' : 'Making GIF…'; }
+    const busyText = { png: 'Making image…', mp4: 'Making video…', gif: 'Making GIF…' }[format] || 'Making GIF…';
+    if (btn) { btn.disabled = true; btn.textContent = busyText; }
     $('badgeShareChoice') && ($('badgeShareChoice').hidden = true);
     try {
       const earned = window.FitnessBadges.evaluate(ctx().entries).find((x) => x.id === b.id) || b;
       const W = 540, H = 960, SIZE = 360, FRAMES = 30;
-      const SC = format === 'png' ? 2 : 1;               // PNG: 1080 x 1920, exactly story size
+      const SC = format === 'gif' ? 1 : 2;               // PNG and video: 1080 x 1920, exactly story size
       const tier = window.FitnessBadges.TIERS[b.tier];
       const load = (svg) => new Promise((res, rej) => {
         const i = new Image(); i.onload = () => res(i); i.onerror = rej;
@@ -281,6 +349,10 @@
         a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       };
+      if (format === 'mp4') {
+        await send(await spinVideo(c, frame, (p) => { if (btn) btn.textContent = `Making video… ${p}%`; }), 'fitness-badge-' + b.id + '.mp4');
+        return;
+      }
       if (format === 'png') {
         frame(0, -1);
         await send(await new Promise((r) => c.toBlob(r, 'image/png')), 'fitness-badge-' + b.id + '.png');

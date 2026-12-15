@@ -4315,3 +4315,5 @@ html.wf-open, html.wf-open body { overflow: hidden; }
 .share-choice span { display: flex; flex-direction: column; line-height: 1.2; }
 .share-choice small { font-size: .72rem; font-weight: 600; color: var(--muted); }
 
+.story-range { margin-bottom: 8px; }
+

@@ -9,7 +9,7 @@
   'use strict';
   const GOAL=10000;
   const $=id=>document.getElementById(id);
-  let mode='story',getState=null,blob=null,previewURL=null,currentDate=null,busy=false,serial=0,queued=false;
+  let mode='story',range='month',getState=null,blob=null,previewURL=null,currentDate=null,busy=false,serial=0,queued=false;
   const K={ink:'#F5F2EE',mist:'#B9B1AA',dim:'#6B6460',glass:'#FFCBA0',
     mint:'#90E8C7',coral:'#FFBAAE',
     emberDeep:'#7A2610',ember:'#C4461C',cream:'#FFF3E1',peach:'#FFD7C6',flameDay:'#FFD3A1'};
@@ -92,6 +92,45 @@
       monthName:at.toLocaleDateString('en-US',{month:'long'}),
       elapsed:at.getDate(),prevGoal,
       offset,weeks,daysInMonth,monthDays,monthEntries,goalDays,past,streak};
+  }
+
+  /* Whole streak: every day of the current 10K run, across months, in
+   * Sunday-to-Saturday rows. Very long runs keep the last 16 weeks. */
+  const MAX_WEEKS=16;
+  function addDays(k,n){const d=parse(k);d.setDate(d.getDate()+n);return key(d);}
+  function computeStreak(entries,selected){
+    if(!(entries instanceof Map))entries=new Map();
+    if(!parse(selected)||selected>key(new Date()))throw new Error('Choose a valid date up to today.');
+    const raw=window.FitnessProgress?.streak(entries,selected)||{current:0,best:0};
+    const n=raw.current||0;
+    if(!n)throw new Error('No 10K streak on this day yet. Pick "This month" instead.');
+    const goalOn=k=>Number(entries.get(k)?.steps)>=GOAL;
+    const end=goalOn(selected)?selected:addDays(selected,-1);   // today can still extend it
+    const start=addDays(end,-(n-1));
+    let gridStart=addDays(start,-parse(start).getDay());
+    const gridEnd=addDays(selected,6-parse(selected).getDay());
+    let weeks=Math.ceil((Math.round((parse(gridEnd)-parse(gridStart))/864e5)+1)/7);
+    const trimmed=weeks>MAX_WEEKS;
+    if(trimmed){gridStart=addDays(gridEnd,-(MAX_WEEKS*7-1));weeks=MAX_WEEKS;}
+    const days=[];
+    for(let i=0;i<weeks*7;i++){
+      const date=addDays(gridStart,i),d=parse(date),entry=date<=selected?entries.get(date)||null:null;
+      days.push({date,day:d.getDate(),i,entry,selected:date===selected,
+        future:date>selected,outside:date<start,
+        steps:Number.isFinite(entry?.steps)?entry.steps:null,
+        kcal:Number.isFinite(entry?.calories_estimate)?entry.calories_estimate:null,
+        goal:date>=start&&date<=end&&goalOn(date),
+        month:d.toLocaleDateString('en-US',{month:'short'}).toUpperCase()});
+    }
+    let total=0;for(let k=start;k<=end;k=addDays(k,1))total+=Number(entries.get(k)?.steps)||0;
+    const km=Math.round(total*0.75/100)/10;
+    const fmt=k=>parse(k).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+    const label=(trimmed?'Last 16 weeks':fmt(start)+' – '+fmt(end))+' '+parse(end).getFullYear();
+    return {range:'streak',date:selected,entry:entries.get(selected)||null,
+      monthLabel:label,offset:0,weeks,monthDays:days,monthEntries:days.filter(d=>d.entry),
+      goalDays:n,streak:{...raw,current:n},
+      stats:[['10K streak',n+(n===1?' day':' days')],['Distance',km.toLocaleString('en-US')+' km'],
+        ['Avg per day',Math.round(total/n).toLocaleString('en-US')]]};
   }
 
   /* ---------- drawing primitives ---------- */
@@ -194,7 +233,7 @@
 
     // Three quiet stats along the top of the card.
     const n=data.streak.current;
-    const stats=[
+    const stats=data.stats||[
       ['10K streak',n+(n===1?' day':' days')],
       ['10K days · '+data.monthEntries.length+' logged',String(data.goalDays)],
       ['Best streak',data.streak.best+(data.streak.best===1?' day':' days')]
@@ -213,12 +252,12 @@
     const right=104,gridW=W-P*2-right-16,pitch=gridW/7,y0=354,R=41;
     ['S','M','T','W','T','F','S'].forEach((d,i)=>
       text(c,d,P+pitch*(i+.5),326,28,K.mist,600,BODY,'center'));
-    const pos=d=>{const i=data.offset+d.day-1;
+    const pos=d=>{const i=d.i??(data.offset+d.day-1);
       return {cx:P+pitch*(i%7+.5),cy:y0+Math.floor(i/7)*108+54,row:Math.floor(i/7)};};
 
     for(const d of data.monthDays){
       const {cx,cy}=pos(d),logged=Boolean(d.entry);
-      if(d.future){text(c,String(d.day),cx,cy+11,30,K.dim,500,BODY,'center');continue;}
+      if(d.future||d.outside){text(c,String(d.day),cx,cy+11,30,K.dim,500,BODY,'center');continue;}
       if(d.selected){
         c.save();c.shadowColor='rgba(255,203,160,.8)';c.shadowBlur=18;
         c.beginPath();c.arc(cx,cy,R+8,0,Math.PI*2);c.lineWidth=4;c.strokeStyle=K.glass;c.stroke();c.restore();
@@ -263,6 +302,10 @@
         continue;
       }
       if(week.every(d=>d.future))continue;
+      if(data.range==='streak'){
+        const startsMonth=week.find(d=>!d.outside&&!d.future&&d.day===1)||(r===0?week.find(d=>!d.outside):null);
+        if(startsMonth){text(c,startsMonth.month,colX,cy+10,26,K.glass,800,BODY,'center');continue;}
+      }
       c.beginPath();c.arc(colX,cy,25,0,Math.PI*2);
       if(week.some(d=>d.goal)){c.fillStyle=K.ember;c.fill();check(c,colX,cy,26,K.cream);}
       else{c.lineWidth=2;c.strokeStyle='rgba(169,188,216,.3)';c.stroke();}
@@ -290,7 +333,8 @@
     cool.addColorStop(0,'rgba(255,90,31,.10)');cool.addColorStop(1,'rgba(255,90,31,0)');
     c.fillStyle=cool;c.fillRect(0,1000,W,920);
 
-    const w=CARD_W,h=cardHeight(w,data.weeks),x=(W-w)/2,y=Math.round((H-h)/2-50);
+    const fullH=cardHeight(CARD_W,data.weeks),w=Math.min(CARD_W,CARD_W*1480/fullH);
+    const h=cardHeight(w,data.weeks),x=(W-w)/2,y=Math.round((H-h)/2-50);
     drawCard(c,data,x,y,w);
     // Brand under the card.
     const by=y+h+120;
@@ -329,7 +373,7 @@
     blob=null;status('Generating the image…');
     try{
       await ready();
-      const info=compute(state.entries||new Map(),selected),canvas=draw(info,mode);
+      const info=(range==='streak'?computeStreak:compute)(state.entries||new Map(),selected),canvas=draw(info,mode);
       const image=await new Promise((resolve,reject)=>canvas.toBlob(
         value=>value?resolve(value):reject(new Error('Image export failed.')),'image/png'));
       if(request!==serial)return;
@@ -366,7 +410,7 @@
     if(!dlg.open)dlg.showModal();
     try{await prepare()}catch(e){status(e.message||'Could not create a story.','error');}
   }
-  function filename(){return 'fitness-'+mode+'-'+(currentDate||key(new Date()))+'.png';}
+  function filename(){return 'fitness-'+mode+(range==='streak'?'-streak':'')+'-'+(currentDate||key(new Date()))+'.png';}
   // iPhone/iPad Safari turns <a download> into a file preview instead of
   // saving to Photos. There, the share sheet's "Save Image" is the way in.
   const touchApple=()=>/iP(hone|ad|od)/.test(navigator.userAgent)||
@@ -412,6 +456,12 @@
     $('storyCloseBtn')?.addEventListener('click',()=>$('storyDialog').close());
     $('storyDownloadBtn')?.addEventListener('click',save);
     $('storyShareBtn')?.addEventListener('click',share);
+    document.querySelectorAll('[data-story-range]').forEach(btn=>btn.addEventListener('click',()=>{
+      if(range===btn.dataset.storyRange)return;
+      range=btn.dataset.storyRange;
+      document.querySelectorAll('[data-story-range]').forEach(b=>b.setAttribute('aria-checked',String(b===btn)));
+      if($('storyDialog')?.open)prepare().catch(e=>status(e.message||'Could not update the image.','error'));
+    }));
     document.querySelectorAll('[data-story-format]').forEach(btn=>btn.addEventListener('click',()=>{
       if(mode===btn.dataset.storyFormat)return;
       mode=btn.dataset.storyFormat;

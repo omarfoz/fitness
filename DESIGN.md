@@ -558,3 +558,14 @@ old PNG. Uses gifenc with the changed-pixels trick (~0.6 MB, < 1 s to build).
 `FitnessBadge3D.backSvg` is exported for it.
 - Share now asks for the format: GIF (moving, the coin spins, 540 x 960,
   ~0.6 MB) or PNG (still, 1080 x 1920 story size, sharp, no shine).
+
+### 15 Dec 2026: Story image for the whole streak
+
+The story window has a second choice above Story/Card: "This month" (as
+before) or "Whole streak". Whole streak draws every day of the current 10K
+run up to the chosen day, across months, in Sunday-Saturday rows; the side
+column names the month where each one starts (NOV, DEC) and ends with the
+streak flame. Header: date range; stats: streak days, distance and average
+steps of the streak. Days before the streak in the first row are dimmed.
+Runs longer than 16 weeks show the last 16 weeks; tall cards shrink to fit
+the story. A day with no streak says so and suggests "This month".
